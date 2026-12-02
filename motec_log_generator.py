@@ -23,6 +23,121 @@ MoTeC channel will be created for every channel logged, the name and units will 
 over.
 """
 
+
+
+def write_ldx_beacons(
+    ld_filename,
+    data_log,
+    lap_trigger_channel="lap_trigger",
+):
+    """Scrive un file .ldx compatibile con MoTeC i2 usando i beacon di lap_trigger."""
+    from pathlib import Path
+    from xml.etree.ElementTree import Element, SubElement, ElementTree
+
+    ldx_filename = str(Path(ld_filename).with_suffix(".ldx"))
+
+    root = Element(
+        "LDXFile",
+        {
+            "Locale": "Italian_Italy.1252",
+            "DefaultLocale": "C",
+            "Version": "1.6",
+        },
+    )
+
+    layers = SubElement(root, "Layers")
+    layer = SubElement(layers, "Layer")
+
+    marker_block = SubElement(layer, "MarkerBlock")
+    marker_group = SubElement(
+        marker_block,
+        "MarkerGroup",
+        {
+            "Name": "Beacons",
+            "Index": "4",
+        },
+    )
+
+    marker_index = 1
+
+    # MoTeC usa un marker iniziale a t=0.
+    SubElement(
+        marker_group,
+        "Marker",
+        {
+            "Version": "100",
+            "ClassName": "BCN",
+            "Name": f"Manual.{marker_index}",
+            "Flags": "77",
+            "Time": "0.00000000000000000e+00",
+        },
+    )
+    marker_index += 1
+
+    channel = data_log.channels.get(lap_trigger_channel)
+    time_origin = data_log.start()
+
+    if channel is not None:
+        for message in channel.messages:
+            try:
+                is_beacon = int(message.value) == 1
+            except (TypeError, ValueError):
+                is_beacon = False
+
+            if not is_beacon:
+                continue
+
+            timestamp = getattr(message, "timestamp", None)
+
+            if timestamp is None:
+                continue
+
+            relative_time_s = float(timestamp) - time_origin
+            time_us = relative_time_s * 1_000_000.0
+
+            # Qui prosegue il tuo SubElement(...) esistente.
+            SubElement(
+                marker_group,
+                "Marker",
+                {
+                    "Version": "100",
+                    "ClassName": "BCN",
+                    "Name": f"Manual.{marker_index}",
+                    "Flags": "77",
+                    "Time": f"{time_us:.17e}",
+                },
+            )
+            marker_index += 1
+
+    SubElement(layer, "RangeBlock")
+
+    details = SubElement(root, "Details")
+    SubElement(
+        details,
+        "String",
+        {"Id": "Total Laps", "Value": str(max(marker_index - 2, 0))},
+    )
+    SubElement(
+        details,
+        "String",
+        {"Id": "Fastest Time", "Value": ""},
+    )
+    SubElement(
+        details,
+        "String",
+        {"Id": "Fastest Lap", "Value": ""},
+    )
+
+    ElementTree(root).write(
+        ldx_filename,
+        encoding="utf-8",
+        xml_declaration=True,
+    )
+
+    print("Saved MoTeC lap beacon file: %s" % ldx_filename)
+    return ldx_filename
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=DESCRIPTION, epilog=EPILOG)
     parser.add_argument("log", type=str, help="Path to logfile")
@@ -133,4 +248,11 @@ if __name__ == '__main__':
         os.makedirs(output_dir)
 
     motec_log.write(ld_filename)
+    
+    write_ldx_beacons(
+    ld_filename,
+    data_log,
+    lap_trigger_channel="lap_trigger",
+    )
+
     print("Done!")
